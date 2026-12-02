@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: ctx, POSTGRES_PASSWORD: ctx, POSTGRES_DB: contextos }
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    mem_limit: 1g
+  n8n:
+    image: n8nio/n8n
+    ports: ["127.0.0.1:5678:5678"]
+    environment:
+      CONTEXTOS_SECRET: change-me-secret
+      CONTEXTOS_API: http://host.docker.internal:4000
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [n8n:/home/node/.n8n]
+    mem_limit: 1g
+  neo4j:
+    image: neo4j:5
+    profiles: ["graph"]
+    environment: { NEO4J_AUTH: neo4j/contextos1, NEO4J_server_memory_heap_max__size: 512m }
+    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
+    mem_limit: 1g
+volumes: { pgdata: {}, n8n: {} }

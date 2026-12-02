@@ -1,0 +1,33 @@
+[
+ {
+  "date": "2026-11-10",
+  "text": "Team call.\n\nWe decided to use MongoDB for the ContextOS database because the schema is still changing.\n\nAsha will send the architecture document by Friday.",
+  "decisions": [
+   "mongodb"
+  ],
+  "tasks": [
+   "architecture document"
+  ]
+ },
+ {
+  "date": "2026-11-20",
+  "text": "Review meeting.\n\nWe decided to migrate the database to PostgreSQL because we need complex relational queries. The migration must be done by January 15.\n\nMaybe we could try a graph database someday.",
+  "decisions": [
+   "postgresql"
+  ],
+  "tasks": [
+   "migration"
+  ],
+  "not_decisions": [
+   "graph database"
+  ]
+ },
+ {
+  "date": "2026-11-21",
+  "text": "Yes, let's do that.\n\n[Earlier in this thread, for context]\nOn Mon, Asha wrote:\nShould we migrate to PostgreSQL by January 15?",
+  "decisions": [
+   "postgresql"
+  ],
+  "tasks": []
+ }
+]

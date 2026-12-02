@@ -1,0 +1,66 @@
+{
+ "name": "ContextOS GitHub sync",
+ "nodes": [
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "30 */2 * * *"
+      }
+     ]
+    }
+   },
+   "name": "Every 2 hours",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ]
+  },
+  {
+   "parameters": {
+    "method": "GET",
+    "url": "={{ $env.CONTEXTOS_API }}/api/internal/github-sync",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-Webhook-Secret",
+       "value": "={{ $env.CONTEXTOS_SECRET }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 900000
+    }
+   },
+   "name": "Sync GitHub",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    260,
+    0
+   ],
+   "retryOnFail": true,
+   "maxTries": 2,
+   "waitBetweenTries": 30000
+  }
+ ],
+ "connections": {
+  "Every 2 hours": {
+   "main": [
+    [
+     {
+      "node": "Sync GitHub",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {}
+}

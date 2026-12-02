@@ -1,0 +1,141 @@
+{
+ "name": "ContextOS ingest",
+ "nodes": [
+  {
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "contextos-ingest",
+    "responseMode": "onReceived",
+    "options": {}
+   },
+   "name": "Webhook",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    200
+   ],
+   "webhookId": "contextos-ingest"
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.CONTEXTOS_API }}/api/internal/process",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-Webhook-Secret",
+       "value": "={{ $env.CONTEXTOS_SECRET }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 900000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({documentId:$json.body.documentId}) }}"
+   },
+   "name": "Process document",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    260,
+    200
+   ],
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 10000,
+   "onError": "continueErrorOutput"
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.CONTEXTOS_API }}/api/webhooks/n8n",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-Webhook-Secret",
+       "value": "={{ $env.CONTEXTOS_SECRET }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 900000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({workflow:\"ingest\",executionId:String($execution.id),documentId:$(\"Webhook\").first().json.body.documentId,status:\"success\"}) }}"
+   },
+   "name": "Report success",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    540,
+    100
+   ]
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.CONTEXTOS_API }}/api/webhooks/n8n",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-Webhook-Secret",
+       "value": "={{ $env.CONTEXTOS_SECRET }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 900000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({workflow:\"ingest\",executionId:String($execution.id),documentId:$(\"Webhook\").first().json.body.documentId,status:\"failed\",error:\"Extraction failed after 3 tries\"}) }}"
+   },
+   "name": "Report failure",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    540,
+    300
+   ]
+  }
+ ],
+ "connections": {
+  "Webhook": {
+   "main": [
+    [
+     {
+      "node": "Process document",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Process document": {
+   "main": [
+    [
+     {
+      "node": "Report success",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Report failure",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {}
+}
