@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import http from "node:http";
 import { verifyGithubSignature, parseGithubEvent, registerGithubWebhook } from "../src/github-webhook.js";
+import { sendSlackMessage, formatGithubSlackMessage } from "../src/slack.js";
 
 const SECRET = "test_github_webhook_secret_123456";
 const sign = (raw: string | Buffer, secret = SECRET) =>
@@ -298,6 +299,49 @@ try {
     body: pushBody
   });
   assert.equal(rNoSecret.status, 503);
+
+  const slackPayloads: string[] = [];
+  const slackServer = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", d => (body += d));
+    req.on("end", () => {
+      slackPayloads.push(JSON.parse(body).text);
+      res.statusCode = 200;
+      res.end("ok");
+    });
+  });
+  await new Promise<void>(resolve => slackServer.listen(0, "127.0.0.1", resolve));
+  const slackPort = (slackServer.address() as any).port;
+
+  try {
+    process.env.GITHUB_WEBHOOK_SECRET = SECRET;
+    process.env.SLACK_WEBHOOK_URL = `http://127.0.0.1:${slackPort}/slack`;
+
+    const rPushSlack = await fetch(baseUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-GitHub-Event": "push",
+        "X-GitHub-Delivery": "d-push-slack",
+        "X-Hub-Signature-256": sign(pushBody)
+      },
+      body: pushBody
+    });
+    assert.equal(rPushSlack.status, 200);
+    const jPushSlack: any = await rPushSlack.json();
+    assert.equal(jPushSlack.slackNotified, true);
+    assert.equal(slackPayloads.length, 1);
+    assert.match(slackPayloads[0], /GitHub Push/);
+    assert.match(slackPayloads[0], /partha-21\/ContextOS-Personal-Digital-Context-Engine/);
+
+    assert.match(formatGithubSlackMessage(prParsed), /GitHub Pull Request opened/);
+    assert.match(formatGithubSlackMessage(issueParsed), /GitHub Issue opened/);
+
+    delete process.env.SLACK_WEBHOOK_URL;
+    assert.equal(await sendSlackMessage("no-op"), false);
+  } finally {
+    slackServer.close();
+  }
 
   console.log("github-webhook: all unit and HTTP tests pass");
 } finally {

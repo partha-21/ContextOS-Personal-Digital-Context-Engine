@@ -75,7 +75,9 @@ ngrok will print a temporary `https://` forwarding URL only after it starts. Use
 #### Option A: Vercel (serverless webhook endpoint)
 1. Import `https://github.com/partha-21/ContextOS-Personal-Digital-Context-Engine` in Vercel.
 2. Set **Root Directory** to `backend`.
-3. Add Environment Variable: `GITHUB_WEBHOOK_SECRET` (same secret you will put in GitHub).
+3. Add Environment Variables:
+   - `GITHUB_WEBHOOK_SECRET` (same secret you will put in GitHub)
+   - `SLACK_WEBHOOK_URL` *(optional)* — your Slack Incoming Webhook URL to receive real-time GitHub event alerts
 4. Deploy. Vercel provides your live base URL (`https://<your-vercel-app>.vercel.app`), which uses `backend/api/index.ts` and `backend/vercel.json`.
 5. Use `<YOUR_VERCEL_URL>/api/webhooks/github` as your GitHub Payload URL.
 

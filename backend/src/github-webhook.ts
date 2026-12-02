@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { stripQuoted } from "./email-clean.js";
+import { sendSlackMessage, formatGithubSlackMessage } from "./slack.js";
 
 export type GithubCommit = {
   id: string;
@@ -235,7 +236,8 @@ export function registerGithubWebhook(
         const repository = payload.repository?.full_name || payload.repository?.name || null;
         const sender = payload.sender?.login || null;
         console.log("[github-webhook]", JSON.stringify({ event, deliveryId, repository, sender, zen: payload.zen || null }));
-        return res.status(200).json({ ok: true, event, deliveryId, repository, sender, zen: payload.zen || null });
+        const slackNotified = await sendSlackMessage(`*ContextOS*: GitHub webhook connected for \`${repository || "repository"}\` (by *${sender || "github"}*)`);
+        return res.status(200).json({ ok: true, event, deliveryId, repository, sender, zen: payload.zen || null, slackNotified });
       }
 
       const parsed = parseGithubEvent(event, payload, deliveryId);
@@ -261,6 +263,7 @@ export function registerGithubWebhook(
       }
 
       const ingested = await ingestForConnectedUsers(db, ingest!, parsed);
+      const slackNotified = await sendSlackMessage(formatGithubSlackMessage(parsed));
 
       return res.status(200).json({
         ok: true,
@@ -271,7 +274,8 @@ export function registerGithubWebhook(
         sender: parsed.sender,
         branch: parsed.branch,
         commits: parsed.commits,
-        ingested
+        ingested,
+        slackNotified
       });
     } catch (err) {
       console.error("[github-webhook] unexpected error", err);

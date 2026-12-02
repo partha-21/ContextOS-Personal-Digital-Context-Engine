@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import neo4j from "neo4j-driver";
 import { z } from "zod";
+import { sendSlackMessage } from "./slack.js";
 
 const same = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -22,9 +23,12 @@ export function registerAutomation(app: any, db: any, auth: any, wrap: any, runN
     if (!d) return s.status(404).json({ error: "Document not found" });
     const r = await db.query("INSERT INTO workflow_runs(user_id,workflow,execution_id,document_id,status,error) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id",
       [d.user_id, b.workflow, b.executionId, b.documentId, b.status, b.error || null]);
-    if (r.rows[0] && b.status === "failed")
+    if (r.rows[0] && b.status === "failed") {
+      const msg = `Processing failed for “${d.title}” after retries.`;
       await db.query("INSERT INTO notifications(user_id,message,key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-        [d.user_id, `Processing failed for “${d.title}” after retries.`, `fail:doc:${b.documentId}:${b.executionId}`]);
+        [d.user_id, msg, `fail:doc:${b.documentId}:${b.executionId}`]);
+      await sendSlackMessage(`*ContextOS Alert*: ${msg}`);
+    }
     s.json({ ok: true, duplicate: !r.rows[0] }); }));
 
   app.get("/api/internal/proactive", guard, wrap(async (_q: any, s: any) => {
@@ -34,7 +38,11 @@ export function registerAutomation(app: any, db: any, auth: any, wrap: any, runN
       WHERE status='pending' AND deadline < current_date ON CONFLICT DO NOTHING RETURNING id`);
     const b = await db.query(`INSERT INTO notifications(user_id,message,key) SELECT user_id, 'Please confirm: '||subject||' is now “'||value||'”', 'review:decision:'||id FROM decisions
       WHERE NOT confirmed AND supersedes_id IS NOT NULL ON CONFLICT DO NOTHING RETURNING id`);
-    s.json({ created: a.rowCount + b.rowCount }); }));
+    const created = a.rowCount + b.rowCount;
+    if (created > 0) {
+      await sendSlackMessage(`*ContextOS Proactive Check*: ${a.rowCount} overdue task(s) and ${b.rowCount} decision(s) awaiting confirmation.`);
+    }
+    s.json({ created }); }));
 
   app.get("/api/workflows", auth, wrap(async (q: any, s: any) => s.json((await db.query(
     "SELECT w.*, d.title FROM workflow_runs w LEFT JOIN documents d ON d.id=w.document_id WHERE w.user_id=$1 ORDER BY w.id DESC LIMIT 50", [q.uid])).rows)));
