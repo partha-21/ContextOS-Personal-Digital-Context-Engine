@@ -22,7 +22,7 @@ jobs:
       SLACK_WEBHOOK_URL: http://localhost:9999/hook
       SLACK_USER_EMAIL: e2e@test.io
       RANKER_URL: http://localhost:8090
-      GITHUB_API_URL: http://localhost:9100
+      CONTEXTOS_GITHUB_API_URL: http://localhost:9100
       GITHUB_PER_PAGE: "10"
       GMAIL_API_URL: http://localhost:9100/gmail/v1/users/me
       GOOGLE_TOKEN_URL: http://localhost:9100/token

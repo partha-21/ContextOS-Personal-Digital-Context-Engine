@@ -9,7 +9,12 @@ const PER_PAGE = Math.min(100, Math.max(1, Number(process.env.GITHUB_PER_PAGE) |
 const MAX_PAGES = 50; // 5,000 changed items per repository per run; the next run continues
 const MAX_COMMENTS = 100;
 const OVERLAP_MS = 2 * 60 * 1000; // the next window starts a little early; re-seen items are skipped by version
-const apiBase = () => (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+const apiBase = () =>
+  (
+    process.env.CONTEXTOS_GITHUB_API_URL ||
+    process.env.GITHUB_API_URL ||
+    "https://api.github.com"
+  ).replace(/\/+$/, "");
 const headers = (t: string) => ({
   Authorization: `Bearer ${t}`,
   Accept: "application/vnd.github+json",
