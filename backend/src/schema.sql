@@ -25,3 +25,6 @@ CREATE INDEX IF NOT EXISTS chunks_doc ON chunks(document_id);
 CREATE INDEX IF NOT EXISTS documents_user ON documents(user_id, status);
 CREATE INDEX IF NOT EXISTS decisions_user ON decisions(user_id, lower(subject));
 CREATE INDEX IF NOT EXISTS tasks_user ON tasks(user_id, status);
+-- chunks.embedding is vector(768) to match nomic-embed-text; another embedding model needs another size.
+DO $$ BEGIN CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw ON chunks USING hnsw (embedding vector_cosine_ops); EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'hnsw index skipped (older pgvector)'; END $$;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_version text;

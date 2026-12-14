@@ -1,24 +1,79 @@
+# Supporting services start by default:      docker compose up -d
+# The whole application (adds backend + web): docker compose --profile app up -d --build
+# Ollama is NOT part of this file: run it on the host (or another machine) and pull the two models; see README.
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    environment: { POSTGRES_USER: ctx, POSTGRES_PASSWORD: ctx, POSTGRES_DB: contextos }
+    environment:
+      POSTGRES_USER: ctx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the .env next to this file}
+      POSTGRES_DB: contextos
     ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ctx -d contextos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   n8n:
     image: n8nio/n8n
     ports: ["127.0.0.1:5678:5678"]
     environment:
-      CONTEXTOS_SECRET: change-me-secret
-      CONTEXTOS_API: http://host.docker.internal:4000
+      CONTEXTOS_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in the .env next to this file}
+      # A backend on the host by default; set CONTEXTOS_API=http://backend:4000 in .env when using the app profile.
+      CONTEXTOS_API: ${CONTEXTOS_API:-http://host.docker.internal:4000}
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: [n8n:/home/node/.n8n]
     mem_limit: 1g
+    restart: unless-stopped
+
+  ranker: # Java 25: re-ranking, answer checking, subject merging (optional; the backend works without it)
+    build: ./ranker
+    ports: ["127.0.0.1:8090:8090"]
+    environment:
+      RANKER_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in the .env next to this file}
+    mem_limit: 256m
+    restart: unless-stopped
+
   neo4j:
     image: neo4j:5
     profiles: ["graph"]
-    environment: { NEO4J_AUTH: neo4j/contextos1, NEO4J_server_memory_heap_max__size: 512m }
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-change-me-too}
+      NEO4J_server_memory_heap_max__size: 512m
     ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
     mem_limit: 1g
+
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    env_file: ./backend/.env
+    environment: # these override backend/.env so the container talks to its neighbours
+      DATABASE_URL: postgres://ctx:${POSTGRES_PASSWORD}@postgres:5432/contextos
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      RANKER_URL: http://ranker:8090
+      FRONTEND_URL: http://localhost:${FRONTEND_PORT:-8080}
+      PORT: "4000"
+      TRUST_PROXY: "1" # exactly one proxy (the web container) sits in front
+    depends_on:
+      postgres: { condition: service_healthy }
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  frontend:
+    profiles: ["app"]
+    build: ./frontend
+    ports: ["127.0.0.1:${FRONTEND_PORT:-8080}:80"]
+    depends_on: [backend]
+    restart: unless-stopped
+
 volumes: { pgdata: {}, n8n: {} }

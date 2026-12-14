@@ -1,107 +1,156 @@
 # ContextOS
-Personal context engine: documents -> grounded extraction -> temporal decisions/tasks -> graph -> cited answers.
 
-## Run
-1. `ollama pull qwen2.5:3b-instruct && ollama pull nomic-embed-text`
-2. `docker compose up -d postgres n8n`   (add `--profile graph` for Neo4j)
-3. `cd backend && cp .env.example .env && npm i && npm run dev`
-4. `cd frontend && npm i && npm run dev` -> http://localhost:5173
-5. n8n at http://localhost:5678: Workflows -> Import from file -> `n8n/ingest.workflow.json` and `n8n/proactive.workflow.json`, then **Publish/Activate** both.
-   Keep `CONTEXTOS_SECRET` (compose) equal to `WEBHOOK_SECRET` (backend/.env).
-6. Quality check: `cd backend && npm run eval` (edit `eval/gold.json` with your own documents).
+ContextOS is a personal knowledge assistant. You give it documents, notes, emails and GitHub activity. It reads
+them with a local language model, keeps track of **decisions** and **commitments**, and answers questions in plain
+language, always pointing back to the source text.
 
-## How the pieces connect
-Upload -> backend saves document -> POSTs n8n webhook -> n8n calls `/api/internal/process` (3 tries, 10 s apart)
--> n8n reports success/failure to `/api/webhooks/n8n` -> backend records the run, notifies on failure, pushes live status over Socket.IO.
-If n8n is unreachable, the backend processes the document itself, so uploads never get stuck.
-Cron workflow calls `/api/internal/proactive` daily: overdue-task and unconfirmed-change notifications (it never edits records).
-Neo4j is a projection rebuilt from Postgres via "Sync to Neo4j"; Postgres stays the source of truth.
+What sets it apart from a plain "chat with your files" tool:
 
-## Not done
-Entity resolution (aliases), Gmail/GitHub connectors, R2 storage, automated tests beyond `npm run eval`.
+- **Every fact has a quote.** Each decision or task carries the exact sentence it came from. A quote that is not
+  found in the source, or is too short to mean anything, is rejected.
+- **Decisions keep their history.** A new decision replaces an old one without erasing it, so you can ask both
+  "what is current?" and "what was the original choice?". Documents can arrive in any order.
+- **Ideas are not commitments.** Only firm statements become tasks; suggestions wait in a review inbox.
+- **Answers are checked.** With the optional Java service, each answer is compared with its sources and flagged if a
+  number, citation or claim is not supported.
+- **Everything stays on your machine** unless you turn on Slack, Gmail or GitHub.
 
-## Gmail setup (one time)
-1. console.cloud.google.com -> new project -> APIs & Services -> enable **Gmail API**.
-2. OAuth consent screen: External, add your own address under **Test users**.
-3. Credentials -> Create OAuth client ID -> **Web application** -> Authorized redirect URI:
-   `http://localhost:4000/api/integrations/gmail/callback`
-4. Put the client id/secret in `backend/.env`, and generate `TOKEN_KEY` (command in `.env.example`). Restart the backend.
-5. In the app: Integrations -> Connect Gmail -> Sync now. Import `n8n/gmail.workflow.json` for automatic sync every 2 hours.
-Notes: scope is `gmail.readonly`. While the Google app is in "Testing", Google expires refresh tokens after 7 days; the app then shows
-"needs reconnect" and adds a notification. Default filter skips promotions, social and updates; edit it to any Gmail search (e.g. `label:project-x`).
+## Quick start (Windows)
 
-## GitHub setup (polling)
-1. github.com -> Settings -> Developer settings -> Personal access tokens -> **Fine-grained tokens** -> Generate.
-2. Repository access: *Only select repositories* -> select `partha-21/ContextOS-Personal-Digital-Context-Engine` (up to 5). Permissions: **Issues: Read** and **Pull requests: Read** (Metadata is added automatically). Set an expiry you can live with.
-3. App: Integrations -> GitHub -> enter `partha-21/ContextOS-Personal-Digital-Context-Engine` and the token -> Connect. The token is encrypted at rest and never shown again.
-4. Import `n8n/github.workflow.json` for automatic sync every 2 hours (first sync looks back 30 days).
-Notes: an issue or PR that gets new activity is imported again as a new version; older versions stay until deleted. Code diffs and review comments are not imported.
+You need Node.js 22, Docker Desktop, [Ollama](https://ollama.com/download), and optionally JDK 25
+(`winget install EclipseAdoptium.Temurin.25.JDK`).
 
-## GitHub Webhooks (real-time)
-Repository: https://github.com/partha-21/ContextOS-Personal-Digital-Context-Engine
+1. **Secrets.** From this folder run `node scripts/setup-env.mjs`. It creates `.env` and `backend\.env` with fresh
+   random secrets and never overwrites an existing file. These files are yours alone: never commit or share them.
+2. **Models.** `ollama pull qwen2.5:3b-instruct` and `ollama pull nomic-embed-text` (about 2.3 GB). If `ollama` is
+   not recognized, use `"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"`.
+3. **Database.** `docker compose up -d postgres`. If another PostgreSQL already uses port 5432, change the left side
+   of the port mapping in `docker-compose.yml` to `5433` and use `localhost:5433` in `DATABASE_URL`.
+   If the database volume was created with an older password, `docker compose down -v` resets it (this deletes its data).
+4. **Backend.** `cd backend`, then `npm install` and `npm run dev`.
+5. **Frontend.** In a second terminal: `cd frontend`, then `npm install` and `npm run dev`.
+   Open http://localhost:5173, create an account, and add a note in **Documents**.
 
-ContextOS exposes `POST /api/webhooks/github` with HMAC SHA-256 verification (`X-Hub-Signature-256`) using `GITHUB_WEBHOOK_SECRET` in `backend/.env`. Supported events: `push`, `pull_request`, `issues` (plus `ping`). If `partha-21/ContextOS-Personal-Digital-Context-Engine` is also connected in **Integrations -> GitHub**, incoming events are ingested automatically.
+The first document takes one to three minutes on a laptop CPU. Watch it go from *queued* to *processing* to *done*,
+then look at **Decisions** and **Tasks**. Linux and macOS work the same way.
 
-### 1. Generate a webhook secret
-Run in a terminal and copy the output into `GITHUB_WEBHOOK_SECRET` in `backend/.env`:
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+## Settings (`backend/.env`)
+
+`backend/.env.example` lists every setting with comments; the main ones:
+
+| Variable | Needed | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | Postgres connection |
+| `JWT_SECRET` | yes | Signs logins (16+ random characters). The backend refuses to start without it |
+| `WEBHOOK_SECRET` | with n8n or the ranker | Shared secret; must equal `WEBHOOK_SECRET` in the root `.env` |
+| `TOKEN_KEY` | with Gmail or GitHub | 64 hex characters; encrypts stored access tokens |
+| `PORT` | no | Listening port, default 4000 |
+| `FRONTEND_URL` | yes | Allowed browser origin, default `http://localhost:5173` |
+| `TRUST_PROXY` | behind a proxy | Number of proxy hops (e.g. `1`). `true` is refused: it would let anyone forge their address |
+| `SLACK_WEBHOOK_URL`, `SLACK_USER_EMAIL` | optional | Slack alerts for **one** account (see below) |
+| `RANKER_URL` | optional | Java ranker, e.g. `http://localhost:8090` |
+| `N8N_WEBHOOK_URL` | optional | Hand processing to n8n; empty means the backend processes documents itself |
+| `GOOGLE_*`, `NEO4J_*` | optional | Gmail OAuth app; Neo4j graph copy |
+
+Generate a secret by hand with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+
+## Optional parts
+
+**Slack.** One webhook is one shared channel, so Slack must never carry another person's data. Alerts are sent only
+for the account whose email is `SLACK_USER_EMAIL`, or for the only user if exactly one account exists. With several
+accounts and no `SLACK_USER_EMAIL`, Slack alerts are off. Every other user still gets their notifications in the app.
+
+**Java 25 ranker** (`ranker/`). Re-ranks search results, checks answers against their sources, and merges equivalent
+subject names. `cd ranker`, then `build.cmd`, `test.cmd`, `run.cmd`, and set `RANKER_URL`. If it is down the app falls
+back to plain search. The answer check compares words, so it catches clear errors, not every paraphrase mistake.
+
+**n8n** (`n8n/`). Four workflows: ingest (3 retries), a daily check, Gmail sync and GitHub sync. `docker compose up -d n8n`,
+import the files at http://localhost:5678, publish them, then set `N8N_WEBHOOK_URL=http://localhost:5678/webhook/contextos-ingest`.
+
+**Gmail.** Create a Google Cloud project, enable the Gmail API, add yourself as a test user, create a web OAuth client
+with redirect `http://localhost:4000/api/integrations/gmail/callback`, fill in the `GOOGLE_*` variables, then connect in
+**Integrations**. Access is read-only. Each sync reads up to 25 recent matching emails; one unreadable message is
+counted and reported, it does not stop the others. Forwarded messages are kept; quoted replies and signatures are removed.
+In Google's "Testing" mode access expires after 7 days and the app asks you to reconnect.
+
+**GitHub.** Create a fine-grained token limited to up to five repositories with read access to Issues and Pull requests,
+then connect in **Integrations**. Every changed issue and pull request is imported (all pages). An issue is **one**
+document that is updated in place when it changes; tasks you already finished or dismissed stay that way.
+If you imported GitHub items with an older version, delete those documents and sync again.
+
+**Neo4j.** `docker compose --profile graph up -d`, set the `NEO4J_*` variables, then **Graph → Sync to Neo4j**.
+It is a rebuildable copy; Postgres stays the source of truth.
+
+## Running it as a deployment
+
+`docker compose --profile app up -d --build` starts everything except Ollama: Postgres, the backend (compiled, `npm run
+build` / `npm start`), the web container (nginx, which forwards `/api` and `/socket.io` and sets the client address
+the backend trusts), the ranker, and n8n. The web app is at http://localhost:8080 (`FRONTEND_PORT`).
+
+- **Ollama is a separate dependency.** Run it on the host (the compose file reaches it at `host.docker.internal:11434`)
+  or on another machine (`OLLAMA_URL`), keep its model folder on persistent storage, and pull both models there.
+- **HTTPS.** The containers speak plain HTTP on localhost only. Put a TLS-terminating reverse proxy (Caddy, nginx,
+  a cloud load balancer) in front of the web container for anything beyond your own machine, and set `FRONTEND_URL`
+  to its public address. Count its hop in `TRUST_PROXY`.
+- **Backups.** `sh scripts/backup.sh` writes a verified, compressed dump (a failed dump never leaves a file that looks
+  like a backup). Restore into a *new* database with `sh scripts/restore.sh backups/FILE.sql.gz`. Try a restore
+  before you rely on it. Run the backup daily with cron or Task Scheduler.
+- **Secrets.** Keep real values in the environment or a secret manager. Before sharing the project, run
+  `node scripts/check-secrets.mjs --release`: it fails if any `.env` file or secret-looking value is present.
+- **Shutdown.** On stop (`SIGTERM`) the backend refuses new work, lets running requests and the current document
+  finish (up to `SHUTDOWN_GRACE_MS`, default 30 s), then closes the database. Anything unfinished returns to the queue.
+
+## Checking the project
+
+`verify.cmd` (Windows) or `sh verify.sh` runs the secret scan, type checks, linter, formatting check, unit tests,
+frontend build, shell-script tests and the Java compile and tests. Run `npm install` in `backend` and `frontend` first.
+
+The end-to-end tests start the real backend and Postgres but use stand-ins for the language model, Slack, GitHub and
+Gmail, so they prove the plumbing and the error handling, not model quality. In `backend/eval/`:
+
+| File | What it covers |
+| --- | --- |
+| `e2e.mjs` | accounts, dedupe, decision timelines, all-or-nothing processing, search, Slack and isolation, concurrent retry |
+| `connectors.e2e.mjs` | GitHub pagination, updates, error mapping; Gmail 404/429/500/bad payloads (needs `fake-providers.mjs`) |
+| `ratelimit.mjs` | rate limits with and without a trusted proxy |
+| `shutdown.test.mjs` | graceful shutdown and the out-of-time path (needs `npm run build`) |
+
+`.github/workflows/ci.yml` runs all of this on every push, and stops with the service's log if any service fails to
+start. To measure real extraction quality run `npm run eval` in `backend` with Ollama running, using 20 or more of
+your own notes in `eval/gold.json`.
+
+## How it is built
+
+```
+frontend/   React + TypeScript (Vite) + nginx image      screens, live status over Socket.IO
+backend/    Node + Express + TypeScript                  auth, extraction, decisions, search, connectors
+ranker/     Java 25, no dependencies                     re-ranking, answer checking, subject merging
+n8n/        workflow files                               ingest, daily check, Gmail sync, GitHub sync
+scripts/    setup, secret scan, backup/restore, readiness
 ```
 
-### 2. Expose your local backend with ngrok (local development only)
-Because your local server (`http://localhost:4000`) is not reachable from GitHub, start the backend first and then open an ngrok tunnel:
-```bash
-ngrok http 4000
-```
-ngrok will print a temporary `https://` forwarding URL only after it starts. Use that live base URL to form the Payload URL:
-`<YOUR_NGROK_HTTPS_URL>/api/webhooks/github`
+Postgres holds everything and is the source of truth. A document's text, decisions and tasks are saved in one
+transaction after the slow model work finishes, so a failure never leaves partial results.
 
-### 3. Configure the webhook in GitHub
-1. Open the New Webhook page for your repository:
-   https://github.com/partha-21/ContextOS-Personal-Digital-Context-Engine/settings/hooks/new
-2. **Payload URL**:
-   - Local development: `<YOUR_NGROK_HTTPS_URL>/api/webhooks/github`
-   - After deployment: `https://<YOUR_DEPLOYED_BACKEND_DOMAIN>/api/webhooks/github`
-3. **Content type**: `application/json` (required; `application/x-www-form-urlencoded` is rejected).
-4. **Secret**: paste the exact `GITHUB_WEBHOOK_SECRET` value from `backend/.env`.
-5. **SSL verification**: keep **Enable SSL verification** selected.
-6. **Which events would you like to trigger this webhook?**: choose **Let me select individual events** and check:
-   - **Pushes** (`push`)
-   - **Pull requests** (`pull_request`)
-   - **Issues** (`issues`)
-7. Click **Add webhook**. GitHub sends a `ping` event and should report a `200` response under **Recent Deliveries**.
+## Known limits
 
-### 4. Deploy to Vercel or a Node host (to generate a permanent Payload URL)
-#### Option A: Vercel (serverless webhook endpoint)
-1. Import `https://github.com/partha-21/ContextOS-Personal-Digital-Context-Engine` in Vercel.
-2. Set **Root Directory** to `backend`.
-3. Add Environment Variables:
-   - `GITHUB_WEBHOOK_SECRET` (same secret you will put in GitHub)
-   - `SLACK_WEBHOOK_URL` *(optional)* — your Slack Incoming Webhook URL to receive real-time GitHub event alerts
-4. Deploy. Vercel provides your live base URL (`https://<your-vercel-app>.vercel.app`), which uses `backend/api/index.ts` and `backend/vercel.json`.
-5. Use `<YOUR_VERCEL_URL>/api/webhooks/github` as your GitHub Payload URL.
+- Extraction quality with your own model and notes has not been measured by the authors. Run `npm run eval`.
+- Repeated tasks are matched by wording; a heavily rephrased task is not recognized. Subject merging is cautious.
+- Gmail ignores attachments. GitHub imports the first 100 comments of an issue and up to 5,000 changed items per
+  repository per sync (the next sync continues). Scanned PDFs need OCR first.
+- Slack alerts serve one account. Per-user Slack destinations are not built.
+- Not run by the authors: the Docker images and compose `app` profile, the CI workflow on GitHub, a live n8n, real
+  Gmail and GitHub accounts, browser testing of the interface, and the real language model.
+- See `REMEDIATION.md` for the status of each code-review finding.
 
-#### Option B: Render / Railway / Fly.io (full backend with Postgres + Socket.IO)
-1. Set **Root Directory** to `backend`, **Build Command** to `npm install && npm run build`, and **Start Command** to `npm start`.
-2. Set `DATABASE_URL`, `JWT_SECRET`, `GITHUB_WEBHOOK_SECRET` (and optional `TOKEN_KEY` / Ollama / n8n env vars).
-3. Use `<YOUR_DEPLOYED_URL>/api/webhooks/github` as your GitHub Payload URL.
+## Troubleshooting
 
-Once deployed, open https://github.com/partha-21/ContextOS-Personal-Digital-Context-Engine/settings/hooks, edit the webhook, and replace the temporary ngrok Payload URL with your permanent `<YOUR_DEPLOYED_URL>/api/webhooks/github` URL.
-
-## Duplicates and short replies
-Tasks are matched against everything already tracked (wording similarity plus deadline). A repeat is skipped, including tasks you dismissed.
-Same task with a different deadline is added as a *suggested* task "(new deadline, please confirm)". Very short email replies keep the nearest
-quoted message as background, so "Yes, let's do that" can still confirm the decision it answers. Run `npm test` in `backend` for the unit tests.
-
-## Checking quality and plumbing
-- **Real model quality:** `ollama pull qwen2.5:3b-instruct`, then `cd backend && npm run eval`. Compare models with `LLM_MODEL=qwen2.5:7b-instruct npm run eval`.
-  Put 20+ of your own documents in `eval/gold.json`. "ungrounded items rejected" counts quotes the model invented and the grounding check blocked.
-- **Plumbing without a model:** `node eval/fake-ollama.mjs &` (rule-based stand-in on :11434), start the backend with `WEBHOOK_SECRET=e2esecret`, then `node eval/e2e.mjs`.
-  It checks auth, dedupe, superseding decisions, task dedupe, dates, search context, webhooks, notifications and per-user isolation (23 checks).
-
-## Hardening notes
-- `JWT_SECRET` is required (16+ characters); the backend refuses to start without it. Docker ports bind to 127.0.0.1 only.
-- Login and registration are rate limited, emails are case-insensitive, CORS is limited to `FRONTEND_URL`, and internal errors are not leaked to the browser.
-- Interrupted documents resume automatically after a restart. Old documents arriving late never override newer decisions, and deleting a document rebuilds the decision timeline.
-- Verified: `npm test` (unit), `node eval/e2e.mjs` with `node eval/fake-ollama.mjs` (33 plumbing checks), `npm audit` (0 known vulnerabilities).
-- Not verified here: extraction quality with a real Ollama model (`npm run eval`), real Gmail/GitHub accounts, and a live n8n instance.
+| Symptom | Likely cause and fix |
+| --- | --- |
+| `ollama` is not recognized | Use the full path, or add `%LOCALAPPDATA%\Programs\Ollama` to PATH and open a new terminal |
+| Documents stay *queued* or fail with "not reachable" | Ollama is not running or the models are not pulled: open http://localhost:11434/api/tags |
+| Health shows `ollama:true` but answers look rule-based | A stand-in server is on port 11434. Stop the Node process using it |
+| Backend exits at start | Read the message: usually `JWT_SECRET` missing, `TRUST_PROXY=true`, or the database unreachable |
+| 401 from n8n steps | `WEBHOOK_SECRET` differs between `backend/.env` and the root `.env` |
+| Slack test says not enabled for this account | Set `SLACK_USER_EMAIL` to your login email, or use one account |
+| `verify` says `node_modules` is missing | Run `npm install` in `backend` and in `frontend` |

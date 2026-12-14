@@ -1,15 +1,17 @@
 {
   "name": "contextos-backend",
   "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/schema.sql', 'dist/schema.sql')\"",
-    "start": "node dist/index.js",
     "eval": "tsx eval/run.ts",
-    "test": "tsx eval/clean.test.ts && tsx eval/dedupe.test.ts && tsx eval/chunk.test.ts && tsx eval/github-webhook.test.ts"
+    "test": "tsx eval/clean.test.ts && tsx eval/dedupe.test.ts && tsx eval/chunk.test.ts && tsx eval/github-webhook.test.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write src eval",
+    "format:check": "prettier --check src eval",
+    "verify": "npm run typecheck && npm run lint && npm run format:check && npm test",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "start": "node dist/index.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -35,6 +37,11 @@
     "@types/node": "^20.14.0",
     "@types/pg": "^8.11.6",
     "tsx": "^4.16.0",
-    "typescript": "^5.5.0"
+    "typescript": "^5.5.0",
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript-eslint": "^8.74.0"
   }
 }

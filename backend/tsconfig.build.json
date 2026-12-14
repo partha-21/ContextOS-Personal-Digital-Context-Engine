@@ -1,9 +1,6 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "outDir": "dist",
-    "rootDir": "src",
-    "noEmit": false
-  },
-  "include": ["src"]
+  "compilerOptions": { "outDir": "dist", "rootDir": "src", "noEmit": false, "sourceMap": true },
+  "include": ["src/**/*.ts"],
+  "exclude": ["eval", "node_modules", "dist"]
 }

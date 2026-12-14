@@ -1,0 +1,89 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: ctx, POSTGRES_PASSWORD: ctx, POSTGRES_DB: contextos }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ctx -d contextos" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://ctx:ctx@localhost:5432/contextos
+      JWT_SECRET: ci-secret-long-enough-1234
+      WEBHOOK_SECRET: e2esecret
+      TOKEN_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+      LLM_MODEL: fake
+      EMBED_MODEL: fake
+      SLACK_WEBHOOK_URL: http://localhost:9999/hook
+      SLACK_USER_EMAIL: e2e@test.io
+      RANKER_URL: http://localhost:8090
+      GITHUB_API_URL: http://localhost:9100
+      GITHUB_PER_PAGE: "10"
+      GMAIL_API_URL: http://localhost:9100/gmail/v1/users/me
+      GOOGLE_TOKEN_URL: http://localhost:9100/token
+      GOOGLE_CLIENT_ID: ci
+      GOOGLE_CLIENT_SECRET: ci
+      GOOGLE_REDIRECT_URI: http://localhost/cb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 25 }
+
+      - name: No secrets in the repository
+        run: node scripts/check-secrets.mjs
+      - name: Shell script checks (backup safety, readiness helper)
+        run: sh scripts/test-backup.sh && sh scripts/test-wait-for.sh
+      - name: Backend types, lint, formatting, unit tests
+        working-directory: backend
+        run: npm install && npm run verify
+      - name: Java ranker
+        working-directory: ranker
+        run: sh build.sh && java -cp out ctx.Tests
+
+      - name: End-to-end, connectors, proxy limits and shutdown
+        working-directory: backend
+        run: |
+          set -e
+          # Every service must answer before any test runs. On failure, print that service's log and stop.
+          ready() { sh ../scripts/wait-for-http.sh "$1" 40 "$2" || { echo "--- log of $2"; cat "$3"; exit 1; }; }
+
+          node eval/fake-ollama.mjs > /tmp/ollama.log 2>&1 &
+          node eval/fake-slack.mjs > /tmp/slack.log 2>&1 &
+          node eval/fake-providers.mjs > /tmp/providers.log 2>&1 &
+          (cd ../ranker && RANKER_SECRET=e2esecret java -cp out ctx.Main > /tmp/ranker.log 2>&1) &
+          npx tsx src/index.ts > /tmp/backend.log 2>&1 &
+
+          ready http://localhost:11434/api/tags "the fake model" /tmp/ollama.log
+          ready http://localhost:9999/_state "the fake Slack" /tmp/slack.log
+          ready http://localhost:9100/user "the fake providers" /tmp/providers.log
+          ready http://localhost:8090/health "the Java ranker" /tmp/ranker.log
+          ready http://localhost:4000/api/health "the backend" /tmp/backend.log
+
+          RANKER=1 node eval/e2e.mjs
+          node eval/connectors.e2e.mjs
+
+          npm run build
+          PORT=4002 node dist/index.js > /tmp/untrusted.log 2>&1 &
+          PORT=4001 TRUST_PROXY=1 npx tsx src/index.ts > /tmp/trusted.log 2>&1 &
+          ready http://localhost:4002/api/health "the production build (untrusted proxy mode)" /tmp/untrusted.log
+          ready http://localhost:4001/api/health "the backend (trusted proxy mode)" /tmp/trusted.log
+          BASE=http://localhost:4002/api EXPECT_TRUSTED=0 node eval/ratelimit.mjs
+          BASE=http://localhost:4001/api EXPECT_TRUSTED=1 node eval/ratelimit.mjs
+          node eval/shutdown.test.mjs
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Types, lint, formatting, build
+        working-directory: frontend
+        run: npm install && npm run verify
